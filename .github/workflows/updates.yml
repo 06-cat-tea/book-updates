@@ -1,0 +1,44 @@
+name: Refresh book updates
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: book-updates
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Restore last published times if available
+        env:
+          SITE: ${{ steps.pages.outputs.base_url }}
+        run: |
+          mkdir -p public
+          code=$(curl -sS --max-time 25 --retry 2 -o previous.json -w "%{http_code}" "$SITE/updates.json")
+          case "$code" in
+            200) mv previous.json public/updates.json ;;
+            404) echo "First publication" ;;
+            *) exit 1 ;;
+          esac
+      - run: python3 -B update_feed.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+          retention-days: 1
+      - id: publish
+        uses: actions/deploy-pages@v4
