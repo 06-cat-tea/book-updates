@@ -1,18 +1,42 @@
 name: Refresh book updates
+run-name: Book updates / ${{ github.event_name }} / ${{ github.run_number }}
 on:
+  workflow_call:
+    inputs:
+      slot:
+        required: true
+        type: string
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - books.json
+      - update_feed.py
+      - archive_catalog.py
+      - sync_synopses.py
   schedule:
     - cron: '13,43 * * * *'
 permissions:
   contents: read
   pages: write
   id-token: write
-concurrency:
-  group: book-updates
-  cancel-in-progress: false
 jobs:
+  interval:
+    if: github.event.repository.private == false && inputs.slot != ''
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: book-refresh-interval
+    steps:
+      - run: echo "GitHub environment wait finished."
   refresh:
-    if: github.event.repository.private == false
+    needs: interval
+    if: >-
+      !cancelled() && github.event.repository.private == false &&
+      (inputs.slot == '' || needs.interval.result == 'success')
+    concurrency:
+      group: book-updates
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -21,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - id: pages
         uses: actions/configure-pages@v5
@@ -35,10 +60,35 @@ jobs:
             404) echo "First publication" ;;
             *) exit 1 ;;
           esac
-      - run: python3 -B update_feed.py
+      - name: Ignore bunched schedule deliveries after a recent refresh
+        id: check
+        if: github.event_name == 'schedule' || inputs.slot != ''
+        run: |
+          python3 -B - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json, os
+          from pathlib import Path
+          feed = Path('public/updates.json')
+          if feed.exists():
+              now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
+              rows = json.loads(feed.read_bytes())['books'].values()
+              stamps = [datetime.fromisoformat(row['update_checked']) for row in rows]
+              fresh = sum(timedelta() <= now - t < timedelta(minutes=15) for t in stamps)
+              if stamps and fresh >= len(stamps) * 0.9:
+                  print('Recent checks cover at least 90% of published books. Skipping duplicate.')
+                  with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                      print('skip=true', file=out)
+          PY
+      - if: steps.check.outputs.skip != 'true'
+        run: python3 -B update_feed.py
       - uses: actions/upload-pages-artifact@v4
+        if: steps.check.outputs.skip != 'true'
         with:
+          name: github-pages-${{ inputs.slot || 'direct' }}-${{ github.run_attempt }}
           path: public
           retention-days: 1
       - id: publish
+        if: steps.check.outputs.skip != 'true'
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ inputs.slot || 'direct' }}-${{ github.run_attempt }}
