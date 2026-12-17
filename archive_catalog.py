@@ -40,6 +40,10 @@ def digits(x):
     return isinstance(x, str) and bool(re.fullmatch('[1-9][0-9]*',x))
 
 
+def valid_words(x):
+    return type(x) is int and 0 < x <= 9007199254740991
+
+
 def ident(s):
     return ''.join(unicodedata.normalize('NFKC',s).casefold().split()).strip('《》')
 
@@ -103,7 +107,11 @@ def validate(data):
         if 'snapshot' in b:
             check(iso(b['snapshot']),key+' 资料日期无效')
         words=b.get('words')
-        check(words is None or (type(words) is int and 0<words<=9007199254740991),key+' 字数无效')
+        check(words is None or valid_words(words),key+' 字数无效')
+        if 'words_checked' in b:
+            check(valid_words(words) and valid_stamp(b['words_checked']) and
+                  valid_stamp(b.get('update_checked')) and b['words_checked'] <= b['update_checked'],
+                  key+' 字数核对时间无效')
         tags=b.get('tags')
         check(isinstance(tags,list) and all(t in sum(list(GROUPS.values())[:3],[]) for t in tags)
               and len(tags)==len(set(tags)),key+' 标签无效')

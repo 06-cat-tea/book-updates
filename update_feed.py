@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from archive_catalog import check, validate, valid_stamp
+from archive_catalog import check, validate, valid_stamp, valid_words
 from sync_synopses import ROOT, CATALOG, fetch, source_url
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +17,14 @@ def public_books():
     data = json.loads(CATALOG.read_bytes())
     validate(data)
     keys = ('id', 'title', 'publisher_title', 'author', 'url', 'last_update', 'update_checked')
-    return [{k: b[k] for k in keys if k in b} for b in data['books'] if source_url(b, True)]
+    books = []
+    for b in data['books']:
+        if source_url(b, True):
+            row = {k: b[k] for k in keys if k in b}
+            if 'words_checked' in b:
+                row.update(words=b['words'], words_checked=b['words_checked'])
+            books.append(row)
+    return books
 
 
 def prepare(books, previous):
@@ -36,6 +43,10 @@ def prepare(books, previous):
             if (valid_stamp(updated) and valid_stamp(checked) and row.get('last_update', '') <= updated <= checked <= now
                     and checked >= row.get('update_checked', '')):
                 row.update(last_update=updated, update_checked=checked)
+                words_at = src.get('words_checked', checked)
+                if (valid_words(src.get('words')) and valid_stamp(words_at) and
+                        row.get('words_checked', '') <= words_at <= checked):
+                    row.update(words=src['words'], words_checked=words_at)
     return rows
 
 
@@ -45,16 +56,21 @@ def generate(books, output, snapshot=False):
     if not snapshot:
         def refresh(b):
             return fetch({**b, **rows[b['id']]}, None, True)
-        passed = 0
+        passed = words_verified = 0
         with ThreadPoolExecutor(max_workers=3) as pool:
             for b, (result, error) in zip(books, pool.map(refresh, books)):
                 if result:
                     rows[b['id']].update(result)
                     passed += 1
+                    if 'words' in result:
+                        words_verified += 1
+                    else:
+                        print(b['id'], '未读到有效字数，保留原字数')
                 else:
                     print(b['id'], '保留原记录', error)
         check(passed, '全部核对失败，保留旧文件')
         print('通过', passed, '失败', len(books)-passed)
+        print('本轮核实字数', words_verified, '/', len(books))
     feed = {'version': 1, 'books': {k: v for k,v in rows.items() if 'last_update' in v}}
     check(feed['books'], '没有可用的更新时间')
     output.parent.mkdir(parents=True, exist_ok=True)

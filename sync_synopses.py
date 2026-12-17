@@ -1,4 +1,4 @@
-"""Refresh introductions or last update dates from validated catalog URLs. Dry-run by default."""
+"""Refresh introductions or update dates and word counts. Dry-run by default."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -9,7 +9,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from archive_catalog import check, validate, work_key, matches_title
+from archive_catalog import check, validate, work_key, matches_title, valid_words
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'examples/book-archive/catalog.json'
@@ -56,7 +56,15 @@ def extract(book, page, day, updates=False):
             updated = datetime.strptime(stamp.strip(), '%Y-%m-%d %H:%M')
         stamp = updated.isoformat(timespec='minutes')
         check(book.get('last_update', '') <= stamp <= day, '更新时间在未来或早于上次记录，请复核')
-        return dict(last_update=stamp, update_checked=day)
+        check(day >= book.get('update_checked', ''), '核对时间早于上次记录')
+        result = dict(last_update=stamp, update_checked=day)
+        # Fanqie's displayed 万字 value is rounded. Use the exact count only.
+        pattern = (r'<span class="text">\s*字数：\s*([1-9][0-9]{0,15})\s*字(?:\[[^<]*\])?\s*</span>'
+                   if sf else r'"wordNumber"\s*:\s*([1-9][0-9]{0,15})\s*[,}]')
+        counts = re.findall(pattern, page)
+        if len(counts) == 1 and valid_words(int(counts[0])):
+            result.update(words=int(counts[0]), words_checked=day)
+        return result
     if sf:
         raw = field(page, r'<li>\s*作品简介\s*</li>\s*<li class="book_bk_qs1">(.*?)</li>')
     else:
@@ -88,7 +96,7 @@ def fetch(book, day, updates=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true', help='将核对通过的数据写回本地目录')
-    parser.add_argument('--updates-only', action='store_true', help='只核对作品最后更新日期，保留简介')
+    parser.add_argument('--updates-only', action='store_true', help='核对作品最后更新时间和字数，保留简介')
     parser.add_argument('--id', action='append', help='只刷新指定书号，可重复传入')
     args = parser.parse_args()
     original = CATALOG.read_bytes()
@@ -115,7 +123,8 @@ def main():
             b.update(result)
             changed += 1
             print(b['id'], '更新' if args.apply else '可更新',
-                  b['last_update'] if args.updates_only else str(len(b['note']))+' 字符')
+                  (b['last_update']+' '+(str(result['words'])+' 字' if 'words' in result else '保留原字数'))
+                  if args.updates_only else str(len(b['note']))+' 字符')
     print('通过', len(supported)-failed, '变动', changed, '失败', failed, '无支持链接', len(books)-len(supported))
     if args.apply and changed:
         data['version'] = now.strftime('%Y.%m.%d.%H%M%S%f')
