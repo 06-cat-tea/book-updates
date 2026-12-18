@@ -80,6 +80,23 @@ def generate(books, output, snapshot=False):
     print(output, len(feed['books']), '本', output.stat().st_size, 'bytes')
 
 
+def interval_workflow():
+    """A bounded series of checks. Each delay is a GitHub environment protection rule."""
+    header = (HERE/'updates-interval.yml.in').read_text(encoding='utf-8')
+    jobs = []
+    for slot in range(1, 49):
+        needs = f'    needs: check_{slot-1:02}\n' if slot > 1 else ''
+        jobs.append(f"""  check_{slot:02}:
+{needs}    if: >-
+      !cancelled() && github.event.repository.private == false &&
+      github.repository_id == '1498764100' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/updates.yml
+    with:
+      slot: '{slot:02}'
+""")
+    return header.rstrip() + '\n' + ''.join(jobs)
+
+
 def export(books, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(target, 'w', ZIP_DEFLATED) as archive:
@@ -87,6 +104,7 @@ def export(books, target):
         for name in ('archive_catalog.py','sync_synopses.py','update_feed.py'):
             archive.write(HERE/name, name)
         archive.write(HERE/'updates-pages.yml', '.github/workflows/updates.yml')
+        archive.writestr('.github/workflows/interval.yml', interval_workflow())
     print(target)
 
 
