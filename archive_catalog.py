@@ -70,7 +70,8 @@ def iso(s):
 
 def valid_stamp(s):
     try:
-        return iso(s) or datetime.fromisoformat(s).strftime('%Y-%m-%dT%H:%M')==s
+        return (isinstance(s,str) and len(s)==16 and
+                datetime.fromisoformat(s).isoformat(timespec='minutes')==s)
     except (TypeError, ValueError):
         return False
 
@@ -220,13 +221,13 @@ def validate(data):
                   key+' 讨论帖重复、未核实或链接不匹配')
             discussions.add(tid)
     selected=data.get('featured')
-    check(isinstance(selected,list) and len(selected)<=3 and len(set(selected))==len(selected)
-          and ids.issuperset(selected),'荐读应为 0 至 3 本不同的在架书目')
+    check(isinstance(selected,list) and len(selected)<=5 and len(set(selected))==len(selected)
+          and ids.issuperset(selected),'荐读应为 0 至 5 本不同的在架书目')
     check(type(data.get('next_id')) is int and max([12]+[int(i[3:]) for i in ids])<data['next_id']<=1000000,
           'next_id 必须超过已使用的最大编号')
 
 
-def bundle(read, base, source, mock, updates_url=None):
+def bundle(read, base, source, mock, updates_url=None, management_path=None):
     data=json.loads(read(base+'catalog.json'))
     validate(data)
     if mock:
@@ -246,10 +247,15 @@ def bundle(read, base, source, mock, updates_url=None):
             b['thumbnail']='data:image/webp;base64,'+base64.b64encode(raw).decode('ascii')
     data.update(groups=GROUPS, hosts=HOSTS)
     data.pop('updates_url',None)
+    data.pop('management_path',None)
+    if management_path:
+        data['management_path']=management_path
     if updates_url:
         data['updates_url']=updates_url
     raw=json.dumps(data, ensure_ascii=False, separators=(',',':')).replace('<',r'\u003c')
     return '\n'.join(['const catalog='+raw+';',read(base+'preview.js') if mock else '',
-                      read(base+'art.js'),read(base+'opinions.js'),read(base+'requests.js'),source,read(base+'reading.js'),
-                      read(base+'extras.js'),read(base+'personal.js'),read(base+'community.js'),
+                      read(base+'art.js'),read(base+'opinions.js'),read(base+'requests.js'),source,
+                      read(base+'shelf.js'),read(base+'reading.js'),
+                      read(base+'extras.js'),read(base+'personal.js'),
+                      read(base+'moderation.js'),read(base+'community.js'),
                       read(base+'updates.js') if updates_url else ''])
