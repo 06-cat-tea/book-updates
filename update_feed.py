@@ -98,6 +98,11 @@ def interval_workflow():
 
 
 def export(books, target):
+    # Pages publishes public/ in place. Only package the approved image, never a cached feed.
+    badge = ROOT/'dist/book-archive-share/emblem.png'
+    check(badge.is_file(), '请先运行 node tools/share_badge.cjs 生成馆徽')
+    png = badge.read_bytes()
+    check(png.startswith(b'\x89PNG\r\n\x1a\n') and png.endswith(b'IEND\xaeB\x60\x82'), '馆徽 PNG 损坏')
     target.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(target, 'w', ZIP_DEFLATED) as archive:
         archive.writestr('books.json', json.dumps(books, ensure_ascii=False, indent=2))
@@ -105,6 +110,7 @@ def export(books, target):
             archive.write(HERE/name, name)
         archive.write(HERE/'updates-pages.yml', '.github/workflows/updates.yml')
         archive.writestr('.github/workflows/interval.yml', interval_workflow())
+        archive.writestr('public/emblem.png', png)
     print(target)
 
 
